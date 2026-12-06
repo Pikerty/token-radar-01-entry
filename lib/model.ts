@@ -82,7 +82,7 @@ export interface LiveRow {
 /** How the category multiples came out of the snapshot, for the dashboard's model panel. */
 export interface ModelInfo {
   global_multiple: number;
-  multiples: { category: string; multiple: number; peers: number }[];
+  multiples: { category: string; multiple: number; peers: number; raw_median: number; clamped: boolean }[];
   product_categories: string[];
 }
 
@@ -100,7 +100,7 @@ export interface RadarData {
   model_info: ModelInfo;
 }
 
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-2.1';
 
 const DAY_MS = 86_400_000;
 
@@ -169,7 +169,7 @@ function median(values: number[]): number {
 
 interface Calibration {
   global: number;
-  byCategory: Map<string, { multiple: number; peers: number }>;
+  byCategory: Map<string, { multiple: number; peers: number; rawMedian: number; clamped: boolean }>;
 }
 
 /**
@@ -192,10 +192,12 @@ function calibrate(protocols: Protocol[]): Calibration {
     }
   }
   const global = clamp(median(ratios), 0.05, 2);
-  const byCategory = new Map<string, { multiple: number; peers: number }>();
+  const byCategory = new Map<string, { multiple: number; peers: number; rawMedian: number; clamped: boolean }>();
   for (const [category, list] of perCategory) {
-    const shrunk = (list.length * median(list) + 4 * global) / (list.length + 4);
-    byCategory.set(category, { multiple: clamp(shrunk, 0.05, 2), peers: list.length });
+    const raw = median(list);
+    const shrunk = (list.length * raw + 4 * global) / (list.length + 4);
+    const used = clamp(shrunk, 0.05, 2);
+    byCategory.set(category, { multiple: used, peers: list.length, rawMedian: raw, clamped: used !== shrunk });
   }
   return { global, byCategory };
 }
@@ -299,6 +301,26 @@ function riskNote(category: string | null): string {
       return 'Real-world products redeem on their own windows and may gate withdrawals, so treat the position as locked until it settles.';
     case 'Uncollateralized Lending':
       return 'Uncollateralised lending carries borrower default risk, so split the position across borrowers and maturities.';
+    case 'Dexs':
+      return 'Pool positions carry impermanent loss when prices move apart, so favour deep, correlated pairs and review the range weekly.';
+    case 'Lending':
+      return 'Lending positions can be liquidated if collateral value falls fast, so keep the health factor comfortably above the line.';
+    case 'Yield':
+    case 'Yield Aggregator':
+      return 'Vault yields are variable and strategies can change under you, so re-read the vault strategy at every monthly review.';
+    case 'Risk Curators':
+      return 'A curator can reallocate into riskier markets without asking, so watch allocation changes and cap any single curator.';
+    case 'Onchain Capital Allocator':
+      return 'Allocators move capital between venues on their own schedule, so follow the weekly deployment report before adding size.';
+    case 'CDP':
+    case 'CDP Manager':
+      return 'A collateralised position is liquidated at its ratio, not at your convenience, so keep a buffer you can top up within hours.';
+    case 'Chain':
+      return 'A young chain can halt, upgrade or change its fee market, so keep an exit bridge route tested before you need it.';
+    case 'Prediction Market':
+      return 'Prediction positions settle on the event, not on your timetable, so only stake what a wrong call can afford to lose outright.';
+    case 'Payments':
+      return 'Payment balances sit with the provider between settlement windows, so keep the working float small and sweep profits out weekly.';
     default:
       return 'Points and rumoured rewards are never a promise of a token, so size the position as farming first and a launch as a bonus.';
   }
@@ -331,6 +353,7 @@ function farmPlan(p: Protocol, ageUsed: number, ageAssumed: boolean): string[] {
     second,
     `Hold and tend it: interact about once a week, review the position monthly, and plan to hold at least ${holdWeeks} weeks - ${p.name} has run with ${ageText} and no token, so patience counts for more than churn. Cost: about ${gas} per weekly visit. Time: 10 minutes a week.`,
     `Keep the exit open: ${riskNote(p.category)} Write down every deposit and interaction with dates and transaction hashes, so any future claim can be proved. Cost: exit gas of about ${gas} per transaction. Time: about 30 minutes to unwind in one session.`,
+    `Plan totals for ${p.name}: ${capital} of working capital on ${home}, held at least ${holdWeeks} weeks with about one ${gas} visit a week. Setup is roughly two hours across the first day; after that the plan costs about 10 minutes a week plus monthly reviews. Cost: ${capital} at risk, plus gas. Time: ${holdWeeks}+ weeks, mostly waiting.`,
   ];
 }
 
@@ -402,7 +425,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; data: Radar
     }));
 
   const multiples = [...calibration.byCategory.entries()]
-    .map(([category, v]) => ({ category, multiple: round4(v.multiple), peers: v.peers }))
+    .map(([category, v]) => ({ category, multiple: round4(v.multiple), peers: v.peers, raw_median: round4(v.rawMedian), clamped: v.clamped }))
     .sort((a, b) => (a.category < b.category ? -1 : 1));
 
   const data: RadarData = {

@@ -182,7 +182,7 @@
       (r.change_7d === null ? 'The snapshot reports no 7-day change, so growth is neutral. ' : '') +
       (m.age_assumed ? 'The snapshot gives no listing date, so maturity uses the board\'s median age.' : '') +
       '</p></section>' +
-      '<section class="panel"><h3>The farm plan — six steps, with costs and times</h3><ol class="plan">' +
+      '<section class="panel"><h3>The farm plan — ' + r.farm_steps.length + ' steps, with costs and times</h3><ol class="plan">' +
       r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') +
       '</ol></section>';
     view.innerHTML = h;
@@ -212,8 +212,9 @@
   function renderModel() {
     var mi = data.model_info;
     var multRows = mi.multiples.map(function (m) {
-      return '<tr><td>' + esc(m.category) + '</td><td class="num">×' + m.multiple.toFixed(3) +
-        '</td><td class="num">' + m.peers + '</td></tr>';
+      return '<tr><td>' + esc(m.category) + '</td><td class="num">' + m.peers + '</td>' +
+        '<td class="num">×' + m.raw_median.toFixed(3) + '</td>' +
+        '<td class="num">×' + m.multiple.toFixed(3) + (m.clamped ? ' <span class="clamp">clamped</span>' : '') + '</td></tr>';
     }).join('');
     view.innerHTML =
       '<p class="lede">One formula, fed only by the snapshot\'s own figures — no protocol is ' +
@@ -234,11 +235,40 @@
       '<li>Ties break by TVL, then by slug, so the board is identical on every run.</li>' +
       '</ul></section>' +
       '<section class="panel"><h3>Category multiples, as calibrated</h3>' +
-      '<table class="mult-table"><thead><tr><th>Category</th><th class="num">Multiple</th><th class="num">Live peers</th></tr></thead>' +
+      '<table class="mult-table"><thead><tr><th>Category</th><th class="num">Live peers</th><th class="num">Raw median</th><th class="num">Used (shrunk)</th></tr></thead>' +
       '<tbody>' + multRows + '</tbody></table>' +
-      '<p class="note">A category with no live peer prices at the global median. Multiples are recomputed from the snapshot on every run; nothing is carried between runs.</p></section>' +
+      '<p class="note">Read it left to right: the raw median is what the category\'s token-live protocols actually trade at; the used multiple shrinks it toward the global median (×' + mi.global_multiple.toFixed(3) + ') with four phantom peers, so a category priced by a single live peer is discounted toward the market-wide figure instead of trusted outright, then clamps to ×0.05–×2 (marked “clamped”). A category with no live peer prices at the global median. Multiples are recomputed from the snapshot on every run; nothing is carried between runs.</p></section>' +
       '</div>';
   }
+
+  // ---------------------------------------------------------- presets + CSV
+  function setPreset(name) {
+    if (name === 'movers') { sortKey = 'change'; sortDir = -1; ftvl.value = '50000000'; fwatch.checked = false; }
+    else if (name === 'tvl') { sortKey = 'tvl'; sortDir = -1; ftvl.value = '0'; fwatch.checked = false; }
+    else if (name === 'watch') { sortKey = 'rank'; sortDir = 1; ftvl.value = '0'; fwatch.checked = true; }
+    else { sortKey = 'rank'; sortDir = 1; ftvl.value = '0'; fwatch.checked = false; }
+    q.value = ''; fcat.value = ''; fchain.value = '';
+    if (location.hash) location.hash = ''; else renderBoard();
+  }
+  document.getElementById('presets').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (b) setPreset(b.getAttribute('data-preset'));
+  });
+  document.getElementById('csv').addEventListener('click', function () {
+    var rows = sortedRows(filtered());
+    var head = 'rank,name,slug,category,chains,tvl_usd,change_7d_pct,age_days,implied_value_usd,implied_x_tvl,watchlist';
+    var lines = rows.map(function (r) {
+      function c(v) { v = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+      return [r.rank, c(r.name), r.slug, c(r.category || ''), c(r.chains.join('; ')), r.tvl_usd,
+        r.change_7d === null ? '' : r.change_7d.toFixed(2), r.age_days === null ? '' : r.age_days,
+        r.implied_value_usd, (r.implied_value_usd / r.tvl_usd).toFixed(3), r.watchlist ? 'yes' : 'no'].join(',');
+    });
+    var blob = new Blob([head + '\n' + lines.join('\n') + '\n'], { type: 'text/csv' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'token-radar-board.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+  });
 
   // ---------------------------------------------------------- routing
   function route() {

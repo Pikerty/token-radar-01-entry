@@ -167,3 +167,8 @@ tr.top .rank { color: var(--acc); font-weight: 700; }
 .foot { border-top: 1px solid var(--line); padding: 14px 28px 22px; color: var(--faint); font-size: 12.5px; }
 .foot p { margin: 0; max-width: 110ch; }
 @media (max-width: 900px) { .cols { columns: 1; } .bar-row { grid-template-columns: 120px 1fr 62px; } }
+
+.presets { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.presets button, #csv { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line, #ccc); border-radius: 999px; background: transparent; cursor: pointer; }
+.presets button:hover, #csv:hover { border-color: currentColor; }
+.clamp { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; opacity: .65; }
